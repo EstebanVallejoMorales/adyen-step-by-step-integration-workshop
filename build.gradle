@@ -24,3 +24,9 @@ dependencies {
     implementation 'nz.net.ultraq.thymeleaf:thymeleaf-layout-dialect'
     developmentOnly 'org.springframework.boot:spring-boot-devtools'
 }
+
+// Keep method parameter names in the compiled classes so Spring can resolve
+// @RequestParam/@PathVariable names (also when compiled from VS Code).
+tasks.withType(JavaCompile).configureEach {
+    options.compilerArgs << '-parameters'
+}

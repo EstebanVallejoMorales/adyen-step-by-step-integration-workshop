@@ -1,7 +1,9 @@
 package com.adyen.workshop.controllers;
 
 import com.adyen.model.RequestOptions;
+import com.adyen.model.binlookup.CostEstimateRequest.ShopperInteractionEnum;
 import com.adyen.model.checkout.*;
+import com.adyen.model.management.PayAtTable.PaymentInstrumentEnum;
 import com.adyen.workshop.configurations.ApplicationConfiguration;
 import com.adyen.service.checkout.PaymentsApi;
 import com.adyen.service.exception.ApiException;
@@ -37,34 +39,69 @@ public class ApiController {
     // Step 0
     @GetMapping("/hello-world")
     public ResponseEntity<String> helloWorld() throws Exception {
-        return ResponseEntity.ok().body("This is the 'Hello World' from the workshop - You've successfully finished step 0!");
+        return ResponseEntity.ok()
+                .body("This is the 'Hello World' from the workshop - You've successfully finished step 0!");
     }
 
     // Step 7
     @PostMapping("/api/paymentMethods")
     public ResponseEntity<PaymentMethodsResponse> paymentMethods() throws IOException, ApiException {
+        var paymentMethodsRequest = new PaymentMethodsRequest();
+        paymentMethodsRequest.setMerchantAccount(applicationConfiguration.getAdyenMerchantAccount());
 
-        return ResponseEntity.ok().body(null);
+        log.info("Retrieving available Payment Methods from Adyen {}", paymentMethodsRequest);
+        var response = paymentsApi.paymentMethods(paymentMethodsRequest);
+        log.info("Payment Methods response from Adyen {}", response);
+
+        return ResponseEntity.ok().body(response);
     }
 
     // Step 9 - Implement the /payments call to Adyen.
     @PostMapping("/api/payments")
     public ResponseEntity<PaymentResponse> payments(@RequestBody PaymentRequest body) throws IOException, ApiException {
+        var paymentRequest = new PaymentRequest();
 
-        return ResponseEntity.ok().body(null);
+        var amount = new Amount()
+                .currency("EUR")
+                .value(9998L);
+
+        paymentRequest.setAmount(amount);
+        paymentRequest.setMerchantAccount(applicationConfiguration.getAdyenMerchantAccount());
+        paymentRequest.setChannel(PaymentRequest.ChannelEnum.WEB);
+        
+        // Fix: Adyen error 217 "Field 'shopperInteraction' is missing or not valid" (403)
+        /* Request lacks shopperInteraction. Adyen normally defaults it to Ecommerce for web card payments, but the error says it is missing/invalid, so set it explicitly. */
+        paymentRequest.setShopperInteraction(PaymentRequest.ShopperInteractionEnum.ECOMMERCE);
+        paymentRequest.setPaymentMethod(body.getPaymentMethod());
+
+        var orderRef = UUID.randomUUID().toString();
+        paymentRequest.setReference(orderRef);
+        // The returnUrl field basically means: Once done with the payment, where should
+        // the application redirect you?
+        paymentRequest.setReturnUrl("http://localhost:8080/handleShopperRedirect");
+
+        // Step 11 - Optionally, add the idempotency key
+        var requestOptions = new RequestOptions();
+        requestOptions.setIdempotencyKey(UUID.randomUUID().toString());
+
+        log.info("PaymentsRequest {}", paymentRequest);
+        var response = paymentsApi.payments(paymentRequest, requestOptions); // Notice how we're adding this property to our existing code*
+        log.info("PaymentsResponse {}", response);
+        return ResponseEntity.ok().body(response);
     }
 
     // Step 13 - Handle details call (triggered after Native 3DS2 flow)
     @PostMapping("/api/payments/details")
-    public ResponseEntity<PaymentDetailsResponse> paymentsDetails(@RequestBody PaymentDetailsRequest detailsRequest) throws IOException, ApiException
-    {
+    public ResponseEntity<PaymentDetailsResponse> paymentsDetails(@RequestBody PaymentDetailsRequest detailsRequest)
+            throws IOException, ApiException {
 
         return ResponseEntity.ok().body(null);
     }
 
     // Step 14 - Handle Redirect 3DS2 during payment.
     @GetMapping("/handleShopperRedirect")
-    public RedirectView redirect(@RequestParam(required = false) String payload, @RequestParam(required = false) String redirectResult) throws IOException, ApiException {
+    public RedirectView redirect(@RequestParam(required = false) String payload,
+            @RequestParam(required = false) String redirectResult) throws IOException, ApiException {
 
         return null;
     }

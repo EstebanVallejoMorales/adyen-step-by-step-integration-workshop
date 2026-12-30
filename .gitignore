@@ -30,5 +30,13 @@ replay_pid*
 # idea
 .idea
 
+# Visual Studio Code
+.vscode/
+.factorypath
+.classpath
+.project
+.settings/
+bin/
+
 # Mac
 .DS_Store

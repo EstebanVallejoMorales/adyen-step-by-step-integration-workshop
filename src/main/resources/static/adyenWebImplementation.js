@@ -64,7 +64,30 @@ async function startCheckout() {
             onError: (error, component) => {
                 console.error("onError", error.name, error.message, error.stack, component);
                 window.location.href = "/result/error";
-            }
+            },
+            // Step 13 onAdditionalDetails(...) - Use this to finalize the Native 3DS2 authentication.
+            // onAdditionalDetails: async (state, component, actions) => {
+            //     console.info("onAdditionalDetails", state, component);
+            //     try {
+            //         const { resultCode } = await fetch("/api/payments/details", {
+            //             method: "POST",
+            //             body: state.data ? JSON.stringify(state.data) : "",
+            //             headers: {
+            //                 "Content-Type": "application/json",
+            //             }
+            //         }).then(response => response.json());
+
+            //         if (!resultCode) {
+            //             console.warn("reject");
+            //             actions.reject();
+            //         }
+
+            //         actions.resolve({ resultCode });
+            //     } catch (error) {
+            //         console.error(error);
+            //         actions.reject();
+            //     }
+            // }
         };
 
         const paymentMethodsConfiguration = {

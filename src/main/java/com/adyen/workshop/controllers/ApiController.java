@@ -4,9 +4,13 @@ import com.adyen.model.RequestOptions;
 import com.adyen.model.binlookup.CostEstimateRequest.ShopperInteractionEnum;
 import com.adyen.model.checkout.*;
 import com.adyen.model.management.PayAtTable.PaymentInstrumentEnum;
+import com.adyen.model.notification.NotificationRequest;
+import com.adyen.model.notification.NotificationRequestItem;
 import com.adyen.workshop.configurations.ApplicationConfiguration;
 import com.adyen.service.checkout.PaymentsApi;
 import com.adyen.service.exception.ApiException;
+import com.adyen.util.HMACValidator;
+
 import jakarta.servlet.http.HttpServletRequest;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
@@ -15,6 +19,7 @@ import org.springframework.web.bind.annotation.*;
 import org.springframework.web.servlet.view.RedirectView;
 
 import java.io.IOException;
+import java.security.SignatureException;
 import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.HashMap;
@@ -30,10 +35,12 @@ public class ApiController {
 
     private final ApplicationConfiguration applicationConfiguration;
     private final PaymentsApi paymentsApi;
+    private final HMACValidator hmacValidator;
 
-    public ApiController(ApplicationConfiguration applicationConfiguration, PaymentsApi paymentsApi) {
+    public ApiController(ApplicationConfiguration applicationConfiguration, PaymentsApi paymentsApi, HMACValidator hmacValidator) {
         this.applicationConfiguration = applicationConfiguration;
         this.paymentsApi = paymentsApi;
+        this.hmacValidator = hmacValidator;
     }
 
     // Step 0
@@ -68,9 +75,14 @@ public class ApiController {
         paymentRequest.setAmount(amount);
         paymentRequest.setMerchantAccount(applicationConfiguration.getAdyenMerchantAccount());
         paymentRequest.setChannel(PaymentRequest.ChannelEnum.WEB);
-        
-        // Fix: Adyen error 217 "Field 'shopperInteraction' is missing or not valid" (403)
-        /* Request lacks shopperInteraction. Adyen normally defaults it to Ecommerce for web card payments, but the error says it is missing/invalid, so set it explicitly. */
+
+        // Fix: Adyen error 217 "Field 'shopperInteraction' is missing or not valid"
+        // (403)
+        /*
+         * Request lacks shopperInteraction. Adyen normally defaults it to Ecommerce for
+         * web card payments, but the error says it is missing/invalid, so set it
+         * explicitly.
+         */
         paymentRequest.setShopperInteraction(PaymentRequest.ShopperInteractionEnum.ECOMMERCE);
         paymentRequest.setPaymentMethod(body.getPaymentMethod());
 
@@ -80,12 +92,44 @@ public class ApiController {
         // the application redirect you?
         paymentRequest.setReturnUrl("http://localhost:8080/handleShopperRedirect");
 
+        // Step 12 3DS2 Redirect - Add the following additional parameters to your
+        // existing payment request for 3DS2 Redirect:
+        // Note: Visa requires additional properties to be sent in the request, see
+        // documentation for Redirect 3DS2:
+        // https://docs.adyen.com/online-payments/3d-secure/redirect-3ds2/web-drop-in/#make-a-payment
+        var authenticationData = new AuthenticationData();
+        authenticationData.setAttemptAuthentication(AuthenticationData.AttemptAuthenticationEnum.ALWAYS);
+        paymentRequest.setAuthenticationData(authenticationData);
+
+        // Change the following lines, if you want to enable the Native 3DS2 flow:
+        // Note: Visa requires additional properties to be sent in the request, see
+        // documentation for Native 3DS2:
+        // https://docs.adyen.com/online-payments/3d-secure/native-3ds2/web-drop-in/#make-a-payment
+        // ThreeDSRequestData threeDSRequestData = new ThreeDSRequestData()
+        //         .nativeThreeDS(ThreeDSRequestData.NativeThreeDSEnum.PREFERRED);
+        // authenticationData.setThreeDSRequestData(threeDSRequestData);
+        // paymentRequest.setAuthenticationData(authenticationData);
+
+        paymentRequest.setOrigin("https://localhost:8080");
+        paymentRequest.setBrowserInfo(body.getBrowserInfo());
+        paymentRequest.setShopperIP("192.168.0.1");
+        paymentRequest.setShopperInteraction(PaymentRequest.ShopperInteractionEnum.ECOMMERCE);
+
+        var billingAddress = new BillingAddress();
+        billingAddress.setCity("Amsterdam");
+        billingAddress.setCountry("NL");
+        billingAddress.setPostalCode("1012KK");
+        billingAddress.setStreet("Rokin");
+        billingAddress.setHouseNumberOrName("49");
+        paymentRequest.setBillingAddress(billingAddress);
+
         // Step 11 - Optionally, add the idempotency key
         var requestOptions = new RequestOptions();
         requestOptions.setIdempotencyKey(UUID.randomUUID().toString());
 
         log.info("PaymentsRequest {}", paymentRequest);
-        var response = paymentsApi.payments(paymentRequest, requestOptions); // Notice how we're adding this property to our existing code*
+        var response = paymentsApi.payments(paymentRequest, requestOptions); // Notice how we're adding this property to
+                                                                             // our existing code*
         log.info("PaymentsResponse {}", response);
         return ResponseEntity.ok().body(response);
     }
@@ -94,15 +138,56 @@ public class ApiController {
     @PostMapping("/api/payments/details")
     public ResponseEntity<PaymentDetailsResponse> paymentsDetails(@RequestBody PaymentDetailsRequest detailsRequest)
             throws IOException, ApiException {
-
-        return ResponseEntity.ok().body(null);
+        log.info("PaymentDetailsRequest {}", detailsRequest);
+        var response = paymentsApi.paymentsDetails(detailsRequest);
+        log.info("PaymentDetailsResponse {}", response);
+        return ResponseEntity.ok().body(response);
     }
 
     // Step 14 - Handle Redirect 3DS2 during payment.
     @GetMapping("/handleShopperRedirect")
     public RedirectView redirect(@RequestParam(required = false) String payload,
             @RequestParam(required = false) String redirectResult) throws IOException, ApiException {
+        
+        var paymentDetailsRequest = new PaymentDetailsRequest();
 
-        return null;
-    }
+        PaymentCompletionDetails paymentCompletionDetails = new PaymentCompletionDetails();
+
+        // Handle redirect result or payload
+        if (redirectResult != null && !redirectResult.isEmpty()) {
+            // For redirect, you are redirected to an Adyen domain to complete the 3DS2
+            // challenge
+            // After completing the 3DS2 challenge, you get the redirect result from Adyen
+            // in the returnUrl
+            // We then pass on the redirectResult
+            paymentCompletionDetails.redirectResult(redirectResult);
+        } else if (payload != null && !payload.isEmpty()) {
+            paymentCompletionDetails.payload(payload);
+        }
+
+        paymentDetailsRequest.setDetails(paymentCompletionDetails);
+
+        var paymentsDetailsResponse = paymentsApi.paymentsDetails(paymentDetailsRequest);
+        log.info("PaymentsDetailsResponse {}", paymentsDetailsResponse);
+
+        // Handle response and redirect user accordingly
+        var redirectURL = "http://localhost:8080/result/"; // Update your url here by replacing `http://localhost:8080`
+                                                           // with where your application is hosted (if needed)
+        switch (paymentsDetailsResponse.getResultCode()) {
+            case AUTHORISED:
+                redirectURL += "success";
+                break;
+            case PENDING:
+            case RECEIVED:
+                redirectURL += "pending";
+                break;
+            case REFUSED:
+                redirectURL += "failed";
+                break;
+            default:
+                redirectURL += "error";
+                break;
+        }
+        return new RedirectView(redirectURL + "?reason=" + paymentsDetailsResponse.getResultCode());
+    }    
 }
